@@ -1,0 +1,28 @@
+{
+  "project_info": {
+    "project_number": "592212652089",
+    "project_id": "sportapp909",
+    "storage_bucket": "sportapp909.appspot.com"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:592212652089:android:d7cb265fad60fd1832dde8",
+        "android_client_info": {
+          "package_name": "com.example.untitled"
+        }
+      },
+      "api_key": [
+        {
+          "current_key": "AIzaSyDl5fuBQLRvhccx8ayZ-RyGPsZWCip6Y-4"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
