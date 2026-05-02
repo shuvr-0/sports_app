@@ -4,9 +4,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:untitled/theme.dart';
 import 'package:untitled/api_service.dart';
 import 'package:untitled/game_model.dart';
-import 'package:untitled/rankings_model.dart';
 import 'package:untitled/notification_service.dart';
-import 'package:untitled/team_profile_view.dart';
 import 'package:untitled/chat_room_view.dart';
 import 'package:untitled/role_selection_view.dart';
 import 'package:untitled/admin_login_view.dart';
@@ -249,7 +247,7 @@ class _HomeViewState extends State<HomeView> {
               margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
-                color: AppColors.surface.withOpacity(0.3),
+                color: AppColors.surface.withValues(alpha: 0.3),
                 borderRadius: BorderRadius.circular(12),
               ),
               child: Row(
@@ -291,7 +289,7 @@ class _HomeViewState extends State<HomeView> {
         decoration: BoxDecoration(
           color: AppColors.surface,
           borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: Colors.white.withOpacity(0.05)),
+          border: Border.all(color: Colors.white.withValues(alpha: 0.05)),
         ),
         child: Column(
           children: [
@@ -320,7 +318,7 @@ class _HomeViewState extends State<HomeView> {
           width: 60,
           height: 60,
           decoration: BoxDecoration(
-            color: AppColors.accentBlue.withOpacity(0.5),
+            color: AppColors.accentBlue.withValues(alpha: 0.5),
             borderRadius: BorderRadius.circular(12),
           ),
           child: Center(
@@ -382,15 +380,15 @@ class _HomeViewState extends State<HomeView> {
             margin: const EdgeInsets.only(bottom: 16),
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
-              color: AppColors.surface.withOpacity(0.5),
+              color: AppColors.surface.withValues(alpha: 0.5),
               borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: Colors.white.withOpacity(0.05)),
+              border: Border.all(color: Colors.white.withValues(alpha: 0.05)),
             ),
             child: Row(
               children: [
                 CircleAvatar(
                   radius: 20,
-                  backgroundColor: AppColors.accentBlue.withOpacity(0.2),
+                  backgroundColor: AppColors.accentBlue.withValues(alpha: 0.2),
                   child: Text(game.homeTeam.isNotEmpty ? game.homeTeam.substring(0, 1) : '?', style: const TextStyle(color: Colors.white, fontSize: 12)),
                 ),
                 const SizedBox(width: 12),
@@ -481,7 +479,7 @@ class _ScheduleViewState extends State<ScheduleView> {
               margin: const EdgeInsets.only(right: 8),
               padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 10),
               decoration: BoxDecoration(
-                color: isSelected ? AppColors.accentBlue : AppColors.surface.withOpacity(0.5),
+                color: isSelected ? AppColors.accentBlue : AppColors.surface.withValues(alpha: 0.5),
                 borderRadius: BorderRadius.circular(20),
                 border: Border.all(color: isSelected ? Colors.white24 : Colors.transparent),
               ),
@@ -539,9 +537,9 @@ class _ScheduleViewState extends State<ScheduleView> {
                   margin: const EdgeInsets.only(bottom: 16),
                   padding: const EdgeInsets.all(20),
                   decoration: BoxDecoration(
-                    color: AppColors.surface.withOpacity(0.4),
+                    color: AppColors.surface.withValues(alpha: 0.4),
                     borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: Colors.white.withOpacity(0.05)),
+                    border: Border.all(color: Colors.white.withValues(alpha: 0.05)),
                   ),
                   child: Column(
                     children: [
@@ -557,7 +555,7 @@ class _ScheduleViewState extends State<ScheduleView> {
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                             decoration: BoxDecoration(
-                              color: AppColors.accentOrange.withOpacity(0.2),
+                              color: AppColors.accentOrange.withValues(alpha: 0.2),
                               borderRadius: BorderRadius.circular(8),
                             ),
                             child: Text(
@@ -580,7 +578,7 @@ class _ScheduleViewState extends State<ScheduleView> {
                         width: double.infinity,
                         decoration: BoxDecoration(
                           gradient: LinearGradient(
-                            colors: [Colors.transparent, AppColors.accentBlue.withOpacity(0.5), Colors.transparent],
+                            colors: [Colors.transparent, AppColors.accentBlue.withValues(alpha: 0.5), Colors.transparent],
                           ),
                         ),
                       ),
@@ -611,8 +609,6 @@ class RankingsView extends StatefulWidget {
 }
 
 class _RankingsViewState extends State<RankingsView> {
-  String _selectedTab = 'WEST';
-
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -620,38 +616,6 @@ class _RankingsViewState extends State<RankingsView> {
         title: const Text('RANKINGS', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, letterSpacing: 2, fontSize: 16)),
       ),
       body: _buildRankingsList(),
-    );
-  }
-
-  Widget _buildFilterTabs() {
-    final tabs = ['WEST', 'EAST', 'OVERALL'];
-    return Padding(
-      padding: const EdgeInsets.all(16),
-      child: Row(
-        children: tabs.map((tab) {
-          final isSelected = tab == _selectedTab;
-          return GestureDetector(
-            onTap: () => setState(() => _selectedTab = tab),
-            child: Container(
-              margin: const EdgeInsets.only(right: 8),
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              decoration: BoxDecoration(
-                color: isSelected ? AppColors.accentBlue : AppColors.surface.withOpacity(0.5),
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: isSelected ? Colors.white24 : Colors.transparent),
-              ),
-              child: Text(
-                tab,
-                style: TextStyle(
-                  color: isSelected ? Colors.white : Colors.white24,
-                  fontSize: 12,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-            ),
-          );
-        }).toList(),
-      ),
     );
   }
 
@@ -864,7 +828,7 @@ class _ProfilesViewState extends State<ProfilesView> {
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
           decoration: BoxDecoration(
-            color: AppColors.accentBlue.withOpacity(0.2),
+            color: AppColors.accentBlue.withValues(alpha: 0.2),
             borderRadius: BorderRadius.circular(20),
           ),
           child: const Text(
@@ -912,7 +876,7 @@ class _ProfilesViewState extends State<ProfilesView> {
       children: options.map((opt) => Padding(
         padding: const EdgeInsets.only(bottom: 12),
         child: Material(
-          color: AppColors.surface.withOpacity(0.3),
+          color: AppColors.surface.withValues(alpha: 0.3),
           borderRadius: BorderRadius.circular(12),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
@@ -925,7 +889,7 @@ class _ProfilesViewState extends State<ProfilesView> {
             child: Container(
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
-                border: Border.all(color: Colors.white.withOpacity(0.05)),
+                border: Border.all(color: Colors.white.withValues(alpha: 0.05)),
                 borderRadius: BorderRadius.circular(12),
               ),
               child: Row(
