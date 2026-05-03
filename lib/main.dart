@@ -14,18 +14,26 @@ import 'dart:io';
 
 import 'package:untitled/firebase_options.dart';
 
+/// ---------------------------------------------------------------------------
+/// ENTRY POINT
+/// ---------------------------------------------------------------------------
 void main() async {
   try {
     WidgetsFlutterBinding.ensureInitialized();
     
-    // Initialize Firebase only if no apps exist
+    // Initialize Firebase with platform-specific options
     if (Firebase.apps.isEmpty) {
       await Firebase.initializeApp(
         options: DefaultFirebaseOptions.currentPlatform,
       );
+      // Enable offline persistence for Cloud Firestore
+      FirebaseFirestore.instance.settings = const Settings(
+        persistenceEnabled: true,
+        cacheSizeBytes: Settings.CACHE_SIZE_UNLIMITED,
+      );
     }
     
-    // Initialize Notifications
+    // Initialize Local & Push Notifications
     final notificationService = NotificationService();
     await notificationService.initialize();
 
@@ -37,18 +45,21 @@ void main() async {
     debugPrint('********************************');
     debugPrint(stackTrace.toString());
 
-    // Fallback to run app even if Firebase fails for now (to avoid black screen in dev)
+    // Fallback to run app even if Firebase fails for now (prevents black screen)
     runApp(const MyApp());
   }
 }
 
+/// ---------------------------------------------------------------------------
+/// APP CONFIGURATION & ROUTING
+/// ---------------------------------------------------------------------------
 class MyApp extends StatelessWidget {
   const MyApp({super.key});
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Sports App',
+      title: 'Geometric Dark Sports',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.darkTheme,
       initialRoute: '/',
@@ -62,6 +73,9 @@ class MyApp extends StatelessWidget {
   }
 }
 
+/// ---------------------------------------------------------------------------
+/// MAIN NAVIGATION SCREEN (Bottom Navigation Container)
+/// ---------------------------------------------------------------------------
 class MainScreen extends StatefulWidget {
   const MainScreen({super.key});
 
@@ -79,6 +93,7 @@ class _MainScreenState extends State<MainScreen> {
     _apiService.testApiOutput();
   }
 
+  // List of views accessible via BottomNavigationBar
   final List<Widget> _pages = [
     const HomeView(),
     const ScheduleView(),
@@ -89,16 +104,12 @@ class _MainScreenState extends State<MainScreen> {
 
   void _onTap(int index) {
     debugPrint('[NAV_TRACE] User navigated to index: $index');
-    
-    if (index < 0 || index >= _pages.length) {
-      throw StateError('Unknown navigation index: $index');
-    }
-
     setState(() {
       _currentIndex = index;
     });
   }
 
+  // Custom Geometric Bottom Navigation Bar
   Widget _buildBottomNavigationBar() {
     return Container(
       height: 80,
@@ -138,6 +149,9 @@ class _MainScreenState extends State<MainScreen> {
   }
 }
 
+/// ---------------------------------------------------------------------------
+/// HOME VIEW: Live Score Feed & Upcoming Games
+/// ---------------------------------------------------------------------------
 class HomeView extends StatefulWidget {
   const HomeView({super.key});
 
@@ -146,21 +160,51 @@ class HomeView extends StatefulWidget {
 }
 
 class _HomeViewState extends State<HomeView> {
-  final ApiNetworkService _apiService = ApiNetworkService();
-  late Future<List<Game>> _liveGamesFuture;
-
-  @override
-  void initState() {
-    super.initState();
-    // Initialize the future once to prevent flickering on stream updates
-    _liveGamesFuture = _apiService.fetchLiveGames();
-  }
-
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
         title: const Text('COURT SIDE', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, letterSpacing: 2, fontSize: 16)),
+        // Connectivity Status Indicator in AppBar bottom
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(2),
+          child: StreamBuilder<Object>(
+            stream: Stream.periodic(const Duration(seconds: 5)).asyncMap((_) async {
+              try {
+                await FirebaseFirestore.instance.collection('live_game').doc('current').get(const GetOptions(source: Source.server));
+                return true;
+              } catch (e) {
+                return e.toString();
+              }
+            }),
+            builder: (context, snapshot) {
+              final status = snapshot.data;
+              if (status == true) return const SizedBox.shrink();
+              
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  LinearProgressIndicator(
+                    backgroundColor: Colors.transparent,
+                    valueColor: AlwaysStoppedAnimation<Color>(Colors.redAccent.withValues(alpha: 0.5)),
+                    minHeight: 2,
+                  ),
+                  if (status is String)
+                    Container(
+                      color: Colors.redAccent.withValues(alpha: 0.1),
+                      padding: const EdgeInsets.symmetric(vertical: 2),
+                      width: double.infinity,
+                      child: Text(
+                        'Connection: $status',
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(color: Colors.redAccent, fontSize: 8),
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
+        ),
         actions: [
           Padding(
             padding: const EdgeInsets.only(right: 16),
@@ -178,62 +222,82 @@ class _HomeViewState extends State<HomeView> {
     );
   }
 
+  // Real-time Firestore stream for the current featured live game
   Widget _buildHomeContent(BuildContext context) {
-    return FutureBuilder<List<Game>>(
-      future: _liveGamesFuture,
-      builder: (context, snapshot) {
-        if (snapshot.connectionState == ConnectionState.waiting) {
-          return const Center(child: CircularProgressIndicator(color: AppColors.highlightGreen));
-        }
-        
-        final games = snapshot.data ?? [];
-
-        // Wrap the dynamic part in StreamBuilder for real-time score/clock
-        return StreamBuilder<DocumentSnapshot>(
-          stream: FirebaseFirestore.instance.collection('live_game').doc('current').snapshots(),
-          builder: (context, liveSnapshot) {
-            Game featuredGame;
-            if (liveSnapshot.hasData && liveSnapshot.data!.exists) {
-              final data = liveSnapshot.data!.data() as Map<String, dynamic>;
-              featuredGame = Game(
-                id: 'current',
-                homeTeam: data['homeTeam'] ?? 'Lakers',
-                awayTeam: data['awayTeam'] ?? 'Warriors',
-                homeScore: data['homeScore'] ?? 0,
-                awayScore: data['awayScore'] ?? 0,
-                status: 'LIVE',
-                gameTime: data['clock'] ?? 'Q1 12:00',
-              );
-            } else {
-              featuredGame = games.isNotEmpty ? games.first : Game(id: '0', homeTeam: 'N/A', awayTeam: 'N/A', homeScore: 0, awayScore: 0, status: 'N/A', gameTime: 'N/A');
-            }
-
-            return SingleChildScrollView(
+    return StreamBuilder<DocumentSnapshot>(
+      stream: FirebaseFirestore.instance.collection('live_game').doc('current').snapshots(),
+      builder: (context, liveSnapshot) {
+        if (liveSnapshot.hasError) {
+          return Center(
+            child: Padding(
+              padding: const EdgeInsets.all(20),
               child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  _buildMatchSummaryHeader(context, featuredGame),
+                  const Icon(Icons.error_outline, color: Colors.redAccent, size: 40),
                   const SizedBox(height: 16),
-                  _buildSectionHeader('LIVE MATCHES'),
-                  _buildGeometricMatchList(games, featuredGame),
-                  const SizedBox(height: 16),
-                  _buildSectionHeader('UPCOMING'),
-                  _buildUpcomingDynamicList(),
-                  const SizedBox(height: 16),
-                  _buildBottomActionButton(),
+                  Text('Database Connection Error:\n${liveSnapshot.error}', 
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: Colors.white70, fontSize: 12)),
+                  const SizedBox(height: 20),
+                  const Text('Ensure "Firestore Database" is enabled in Firebase Console.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: AppColors.highlightGreen, fontSize: 11, fontWeight: FontWeight.bold)),
                 ],
               ),
-            );
-          },
+            ),
+          );
+        }
+        
+        if (liveSnapshot.connectionState == ConnectionState.waiting) {
+          return const Center(child: CircularProgressIndicator(color: AppColors.highlightGreen));
+        }
+
+        Game? featuredGame;
+        if (liveSnapshot.hasData && liveSnapshot.data!.exists) {
+          final data = liveSnapshot.data!.data() as Map<String, dynamic>;
+          featuredGame = Game(
+            id: 'current',
+            homeTeam: data['homeTeam'] ?? 'TBD',
+            awayTeam: data['awayTeam'] ?? 'TBD',
+            homeScore: data['homeScore'] ?? 0,
+            awayScore: data['awayScore'] ?? 0,
+            status: (data['clock'] == 'FINAL') ? 'FINISHED' : 'LIVE',
+            gameTime: data['clock'] ?? 'LIVE',
+          );
+        }
+
+        return SingleChildScrollView(
+          child: Column(
+            children: [
+              if (featuredGame != null) _buildMatchSummaryHeader(context, featuredGame),
+              const SizedBox(height: 16),
+              _buildSectionHeader('LIVE MATCHES'),
+              if (featuredGame != null) 
+                _buildGeometricMatchList([featuredGame], featuredGame)
+              else 
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 40),
+                  child: Text('Waiting for Admin to start game...', style: TextStyle(color: Colors.white24)),
+                ),
+              const SizedBox(height: 16),
+              _buildSectionHeader('UPCOMING'),
+              _buildUpcomingDynamicList(),
+              const SizedBox(height: 16),
+              _buildBottomActionButton(),
+            ],
+          ),
         );
       },
     );
   }
 
+  // Fetches next 3 scheduled games from Firestore
   Widget _buildUpcomingDynamicList() {
     return StreamBuilder<QuerySnapshot>(
       stream: FirebaseFirestore.instance.collection('schedule').orderBy('timestamp', descending: true).limit(3).snapshots(),
       builder: (context, snapshot) {
-        if (!snapshot.hasData || snapshot.data!.docs.isEmpty) {
+        if (snapshot.hasError || !snapshot.hasData || snapshot.data!.docs.isEmpty) {
           return const Padding(
             padding: EdgeInsets.all(16.0),
             child: Text('No upcoming games', style: TextStyle(color: Colors.white24, fontSize: 12)),
@@ -273,6 +337,7 @@ class _HomeViewState extends State<HomeView> {
     );
   }
 
+  // Hero section for the live game with geometric background and score animations
   Widget _buildMatchSummaryHeader(BuildContext context, Game game) {
     return GestureDetector(
       onTap: () {
@@ -285,29 +350,94 @@ class _HomeViewState extends State<HomeView> {
       },
       child: Container(
         margin: const EdgeInsets.all(16),
-        padding: const EdgeInsets.all(24),
-        decoration: BoxDecoration(
-          color: AppColors.surface,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: Colors.white.withValues(alpha: 0.05)),
-        ),
-        child: Column(
+        height: 220,
+        child: Stack(
           children: [
-            Text(game.status, style: const TextStyle(color: AppColors.highlightGreen, fontSize: 10, fontWeight: FontWeight.bold, letterSpacing: 2)),
-            const SizedBox(height: 16),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceAround,
-              children: [
-                _buildTeamBox(game.homeTeam),
-                Text('${game.homeScore} - ${game.awayScore}', style: const TextStyle(fontSize: 28, fontWeight: FontWeight.bold, color: Colors.white)),
-                _buildTeamBox(game.awayTeam),
-              ],
+            Positioned.fill(
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(16),
+                child: Container(
+                  color: AppColors.surface,
+                  child: CustomPaint(painter: _GeometricPainter()),
+                ),
+              ),
             ),
-            const SizedBox(height: 16),
-            Text(game.gameTime, style: const TextStyle(color: Colors.white38, fontSize: 12)),
+            Container(
+              padding: const EdgeInsets.all(24),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: AppColors.highlightGreen.withValues(alpha: 0.2), width: 2),
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [Colors.transparent, Colors.black.withValues(alpha: 0.4)],
+                ),
+              ),
+              child: Column(
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: Colors.redAccent.withValues(alpha: 0.1),
+                          border: Border.all(color: Colors.redAccent.withValues(alpha: 0.5)),
+                        ),
+                        child: Row(
+                          children: [
+                            Container(width: 6, height: 6, decoration: const BoxDecoration(color: Colors.redAccent, shape: BoxShape.circle)),
+                            const SizedBox(width: 8),
+                            Text(game.status, style: const TextStyle(color: Colors.redAccent, fontSize: 10, fontWeight: FontWeight.w900, letterSpacing: 2)),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const Spacer(),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceAround,
+                    children: [
+                      _buildTeamBox(game.homeTeam),
+                      _buildAnimatedScore(game.homeScore, game.awayScore),
+                      _buildTeamBox(game.awayTeam),
+                    ],
+                  ),
+                  const Spacer(),
+                  Text(game.gameTime.toUpperCase(), style: const TextStyle(color: AppColors.highlightGreen, fontSize: 14, fontWeight: FontWeight.w900, letterSpacing: 1.5)),
+                ],
+              ),
+            ),
           ],
         ),
       ),
+    );
+  }
+
+  // Score digits that pop/fade when they change
+  Widget _buildAnimatedScore(int home, int away) {
+    return Column(
+      children: [
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            AnimatedSwitcher(
+              duration: const Duration(milliseconds: 600),
+              transitionBuilder: (child, animation) => ScaleTransition(scale: animation, child: FadeTransition(opacity: animation, child: child)),
+              child: Text('$home', key: ValueKey(home), style: const TextStyle(fontSize: 48, fontWeight: FontWeight.w900, color: Colors.white, letterSpacing: -2)),
+            ),
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 12),
+              child: Text(':', style: TextStyle(fontSize: 32, fontWeight: FontWeight.w300, color: AppColors.highlightGreen)),
+            ),
+            AnimatedSwitcher(
+              duration: const Duration(milliseconds: 600),
+              transitionBuilder: (child, animation) => ScaleTransition(scale: animation, child: FadeTransition(opacity: animation, child: child)),
+              child: Text('$away', key: ValueKey(away), style: const TextStyle(fontSize: 48, fontWeight: FontWeight.w900, color: Colors.white, letterSpacing: -2)),
+            ),
+          ],
+        ),
+      ],
     );
   }
 
@@ -315,18 +445,9 @@ class _HomeViewState extends State<HomeView> {
     return Column(
       children: [
         Container(
-          width: 60,
-          height: 60,
-          decoration: BoxDecoration(
-            color: AppColors.accentBlue.withValues(alpha: 0.5),
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: Center(
-            child: Text(
-              teamName.isNotEmpty ? teamName.substring(0, 1) : '?',
-              style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold),
-            ),
-          ),
+          width: 60, height: 60,
+          decoration: BoxDecoration(color: AppColors.accentBlue.withValues(alpha: 0.5), borderRadius: BorderRadius.circular(12)),
+          child: Center(child: Text(teamName.isNotEmpty ? teamName.substring(0, 1) : '?', style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold))),
         ),
         const SizedBox(height: 8),
         Text(teamName, style: const TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.w500)),
@@ -339,19 +460,9 @@ class _HomeViewState extends State<HomeView> {
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       child: Row(
         children: [
-          Container(
-            height: 16,
-            width: 4,
-            decoration: BoxDecoration(
-              color: AppColors.highlightGreen,
-              borderRadius: BorderRadius.circular(2),
-            ),
-          ),
+          Container(height: 16, width: 4, decoration: BoxDecoration(color: AppColors.highlightGreen, borderRadius: BorderRadius.circular(2))),
           const SizedBox(width: 8),
-          Text(
-            title,
-            style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold, letterSpacing: 1.1),
-          ),
+          Text(title, style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.bold, letterSpacing: 1.1)),
         ],
       ),
     );
@@ -364,18 +475,9 @@ class _HomeViewState extends State<HomeView> {
       padding: const EdgeInsets.all(16),
       itemCount: games.length,
       itemBuilder: (context, index) {
-        // If it's the first item and we have a featured override, use that
         final game = (index == 0) ? featuredOverride : games[index];
-        
         return GestureDetector(
-          onTap: () {
-            Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (context) => ChatRoomView(title: '${game.homeTeam} vs ${game.awayTeam}', matchId: game.id),
-              ),
-            );
-          },
+          onTap: () => Navigator.push(context, MaterialPageRoute(builder: (context) => ChatRoomView(title: '${game.homeTeam} vs ${game.awayTeam}', matchId: game.id))),
           child: Container(
             margin: const EdgeInsets.only(bottom: 16),
             padding: const EdgeInsets.all(12),
@@ -386,25 +488,15 @@ class _HomeViewState extends State<HomeView> {
             ),
             child: Row(
               children: [
-                CircleAvatar(
-                  radius: 20,
-                  backgroundColor: AppColors.accentBlue.withValues(alpha: 0.2),
-                  child: Text(game.homeTeam.isNotEmpty ? game.homeTeam.substring(0, 1) : '?', style: const TextStyle(color: Colors.white, fontSize: 12)),
-                ),
+                CircleAvatar(radius: 20, backgroundColor: AppColors.accentBlue.withValues(alpha: 0.2), child: Text(game.homeTeam.isNotEmpty ? game.homeTeam.substring(0, 1) : '?', style: const TextStyle(color: Colors.white, fontSize: 12))),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        '${game.homeTeam} vs ${game.awayTeam}',
-                        style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
-                      ),
+                      Text('${game.homeTeam} vs ${game.awayTeam}', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
                       const SizedBox(height: 4),
-                      Text(
-                        game.status == 'LIVE' ? '${game.homeScore} - ${game.awayScore} (${game.gameTime})' : game.gameTime,
-                        style: TextStyle(color: game.status == 'LIVE' ? AppColors.highlightGreen : Colors.white38, fontSize: 12),
-                      ),
+                      Text(game.status == 'LIVE' ? '${game.homeScore} - ${game.awayScore} (${game.gameTime})' : game.gameTime, style: TextStyle(color: game.status == 'LIVE' ? AppColors.highlightGreen : Colors.white38, fontSize: 12)),
                     ],
                   ),
                 ),
@@ -420,22 +512,16 @@ class _HomeViewState extends State<HomeView> {
   Widget _buildBottomActionButton() {
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      height: 56,
-      width: double.infinity,
-      decoration: BoxDecoration(
-        color: AppColors.highlightGreen,
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: const Center(
-        child: Text(
-          'EXPLORE ALL STATS',
-          style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold, letterSpacing: 1.2),
-        ),
-      ),
+      height: 56, width: double.infinity,
+      decoration: BoxDecoration(color: AppColors.highlightGreen, borderRadius: BorderRadius.circular(12)),
+      child: const Center(child: Text('EXPLORE ALL STATS', style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold, letterSpacing: 1.2))),
     );
   }
 }
 
+/// ---------------------------------------------------------------------------
+/// SCHEDULE VIEW: League Calendar
+/// ---------------------------------------------------------------------------
 class ScheduleView extends StatefulWidget {
   const ScheduleView({super.key});
 
@@ -450,9 +536,7 @@ class _ScheduleViewState extends State<ScheduleView> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('SCHEDULE', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, letterSpacing: 2, fontSize: 16)),
-      ),
+      appBar: AppBar(title: const Text('SCHEDULE', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, letterSpacing: 2, fontSize: 16))),
       body: Column(
         children: [
           _buildHorizontalFilter(),
@@ -470,11 +554,7 @@ class _ScheduleViewState extends State<ScheduleView> {
         children: _weeks.map((week) {
           final isSelected = week == _selectedWeek;
           return GestureDetector(
-            onTap: () {
-              setState(() {
-                _selectedWeek = week;
-              });
-            },
+            onTap: () => setState(() => _selectedWeek = week),
             child: Container(
               margin: const EdgeInsets.only(right: 8),
               padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 10),
@@ -483,15 +563,7 @@ class _ScheduleViewState extends State<ScheduleView> {
                 borderRadius: BorderRadius.circular(20),
                 border: Border.all(color: isSelected ? Colors.white24 : Colors.transparent),
               ),
-              child: Text(
-                week,
-                style: TextStyle(
-                  color: isSelected ? Colors.white : Colors.white24,
-                  fontSize: 12,
-                  fontWeight: FontWeight.bold,
-                  letterSpacing: 1.1,
-                ),
-              ),
+              child: Text(week, style: TextStyle(color: isSelected ? Colors.white : Colors.white24, fontSize: 12, fontWeight: FontWeight.bold, letterSpacing: 1.1)),
             ),
           );
         }).toList(),
@@ -499,99 +571,75 @@ class _ScheduleViewState extends State<ScheduleView> {
     );
   }
 
+  // List of all scheduled games from Firestore
   Widget _buildScheduleList() {
     return StreamBuilder<QuerySnapshot>(
-          stream: FirebaseFirestore.instance.collection('schedule').orderBy('timestamp', descending: true).snapshots(),
-          builder: (context, snapshot) {
-            if (snapshot.hasError) {
-              return Center(child: Text('Error: ${snapshot.error}', style: const TextStyle(color: Colors.white54)));
-            }
-            if (snapshot.connectionState == ConnectionState.waiting) {
-              return const Center(child: CircularProgressIndicator(color: AppColors.highlightGreen));
-            }
-            
-            final docs = snapshot.data?.docs ?? [];
-            if (docs.isEmpty) {
-              return Center(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: const [
-                    Icon(Icons.event_busy, color: Colors.white10, size: 64),
-                    SizedBox(height: 16),
-                    Text('No games scheduled', style: TextStyle(color: Colors.white24)),
-                  ],
-                ),
-              );
-            }
+      stream: FirebaseFirestore.instance.collection('schedule').orderBy('timestamp', descending: true).snapshots(),
+      builder: (context, snapshot) {
+        if (snapshot.hasError) return const Center(child: Text('Schedule Error', style: TextStyle(color: Colors.redAccent)));
+        if (snapshot.connectionState == ConnectionState.waiting) return const Center(child: CircularProgressIndicator(color: AppColors.highlightGreen));
 
-            return ListView.builder(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              itemCount: docs.length,
-              itemBuilder: (context, index) {
-                final data = docs[index].data() as Map<String, dynamic>;
-                final homeTeam = data['homeTeam'] ?? 'TBD';
-                final awayTeam = data['awayTeam'] ?? 'TBD';
-                final gameTime = data['dateTime'] ?? 'N/A';
+        final docs = snapshot.data?.docs ?? [];
+        if (docs.isEmpty) return const Center(child: Text('No games scheduled', style: TextStyle(color: Colors.white24)));
 
-                return Container(
-                  margin: const EdgeInsets.only(bottom: 16),
-                  padding: const EdgeInsets.all(20),
-                  decoration: BoxDecoration(
-                    color: AppColors.surface.withValues(alpha: 0.4),
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: Colors.white.withValues(alpha: 0.05)),
-                  ),
-                  child: Column(
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              homeTeam,
-                              style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
-                              textAlign: TextAlign.start,
-                            ),
-                          ),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                            decoration: BoxDecoration(
-                              color: AppColors.accentOrange.withValues(alpha: 0.2),
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: Text(
-                              gameTime,
-                              style: const TextStyle(color: AppColors.accentOrange, fontSize: 10, fontWeight: FontWeight.bold),
-                            ),
-                          ),
-                          Expanded(
-                            child: Text(
-                              awayTeam,
-                              style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
-                              textAlign: TextAlign.end,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 16),
-                      Container(
-                        height: 2,
-                        width: double.infinity,
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            colors: [Colors.transparent, AppColors.accentBlue.withValues(alpha: 0.5), Colors.transparent],
-                          ),
+        return ListView.builder(
+          padding: const EdgeInsets.all(16),
+          itemCount: docs.length,
+          itemBuilder: (context, index) {
+            final data = docs[index].data() as Map<String, dynamic>;
+            final homeTeam = data['homeTeam'] ?? 'TBD';
+            final awayTeam = data['awayTeam'] ?? 'TBD';
+            final gameTime = data['dateTime'] ?? 'N/A';
+
+            return Container(
+              margin: const EdgeInsets.only(bottom: 16),
+              decoration: BoxDecoration(color: AppColors.surface, border: Border.all(color: Colors.white.withValues(alpha: 0.05))),
+              child: IntrinsicHeight(
+                child: Row(
+                  children: [
+                    Container(width: 6, color: AppColors.highlightGreen),
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(homeTeam.toUpperCase(), style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w900, letterSpacing: 1)),
+                            const SizedBox(height: 2),
+                            Text('VS', style: TextStyle(color: AppColors.highlightGreen.withValues(alpha: 0.5), fontSize: 10, fontWeight: FontWeight.bold)),
+                            const SizedBox(height: 2),
+                            Text(awayTeam.toUpperCase(), style: const TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.w900, letterSpacing: 1)),
+                          ],
                         ),
                       ),
-                    ],
-                  ),
-                );
-              },
+                    ),
+                    Container(width: 1, color: Colors.white.withValues(alpha: 0.05)),
+                    Container(
+                      width: 100, padding: const EdgeInsets.all(16),
+                      color: Colors.black.withValues(alpha: 0.2),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Text(gameTime.split(',')[0].toUpperCase(), textAlign: TextAlign.center, style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold)),
+                          const SizedBox(height: 4),
+                          Text(gameTime.contains(',') ? gameTime.split(',')[1].trim() : '', style: const TextStyle(color: AppColors.highlightGreen, fontSize: 10, fontWeight: FontWeight.bold)),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             );
           },
         );
+      },
+    );
   }
 }
 
+/// ---------------------------------------------------------------------------
+/// FORUMS VIEW: Global Chat Integration
+/// ---------------------------------------------------------------------------
 class ForumsView extends StatelessWidget {
   const ForumsView({super.key});
 
@@ -601,6 +649,9 @@ class ForumsView extends StatelessWidget {
   }
 }
 
+/// ---------------------------------------------------------------------------
+/// RANKINGS VIEW: Dynamic Standings Table
+/// ---------------------------------------------------------------------------
 class RankingsView extends StatefulWidget {
   const RankingsView({super.key});
 
@@ -612,78 +663,71 @@ class _RankingsViewState extends State<RankingsView> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('RANKINGS', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, letterSpacing: 2, fontSize: 16)),
-      ),
+      appBar: AppBar(title: const Text('RANKINGS', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, letterSpacing: 2, fontSize: 16))),
       body: _buildRankingsList(),
     );
   }
 
+  // Displays an auto-expanding table of team wins/losses/pct
   Widget _buildRankingsList() {
     return StreamBuilder<QuerySnapshot>(
       stream: FirebaseFirestore.instance.collection('rankings').orderBy('wins', descending: true).snapshots(),
       builder: (context, snapshot) {
-        if (snapshot.hasError) {
-          return Center(child: Text('Error: ${snapshot.error}', style: const TextStyle(color: Colors.white54)));
-        }
-        if (snapshot.connectionState == ConnectionState.waiting) {
-          return const Center(child: CircularProgressIndicator(color: AppColors.highlightGreen));
-        }
+        if (snapshot.hasError) return const Center(child: Text('Rankings Error', style: TextStyle(color: Colors.redAccent)));
+        if (snapshot.connectionState == ConnectionState.waiting) return const Center(child: CircularProgressIndicator(color: AppColors.highlightGreen));
 
         final docs = snapshot.data?.docs ?? [];
-        
-        if (docs.isEmpty) {
-          return const Center(child: Text('No rankings data available', style: TextStyle(color: Colors.white24)));
-        }
+        if (docs.isEmpty) return const Center(child: Text('No rankings data.', style: TextStyle(color: Colors.white24)));
 
-        return SingleChildScrollView(
-          scrollDirection: Axis.vertical,
-          child: Padding(
-            padding: const EdgeInsets.all(16.0),
-            child: Container(
-              decoration: BoxDecoration(
-                color: AppColors.surface.withValues(alpha: 0.3),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: Colors.white.withValues(alpha: 0.05)),
-              ),
-              child: DataTable(
-                columnSpacing: 20,
-                headingRowHeight: 45,
-                dataRowMinHeight: 45,
-                dataRowMaxHeight: 60,
-                columns: const [
-                  DataColumn(label: Text('RANK', style: TextStyle(color: AppColors.highlightGreen, fontWeight: FontWeight.bold, fontSize: 12))),
-                  DataColumn(label: Text('TEAM', style: TextStyle(color: Colors.white54, fontWeight: FontWeight.bold, fontSize: 12))),
-                  DataColumn(label: Text('W', style: TextStyle(color: Colors.white54, fontWeight: FontWeight.bold, fontSize: 12))),
-                  DataColumn(label: Text('L', style: TextStyle(color: Colors.white54, fontWeight: FontWeight.bold, fontSize: 12))),
-                  DataColumn(label: Text('PCT', style: TextStyle(color: Colors.white54, fontWeight: FontWeight.bold, fontSize: 12))),
+        return ListView.builder(
+          padding: const EdgeInsets.all(16.0),
+          itemCount: docs.length + 1,
+          itemBuilder: (context, index) {
+            if (index == 0) {
+              return Container(
+                padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 12),
+                decoration: BoxDecoration(color: AppColors.surface, border: Border(bottom: BorderSide(color: Colors.white.withValues(alpha: 0.05)))),
+                child: Row(
+                  children: const [
+                    SizedBox(width: 40, child: Text('RK', style: TextStyle(color: AppColors.highlightGreen, fontWeight: FontWeight.bold, fontSize: 11))),
+                    Expanded(child: Text('TEAM', style: TextStyle(color: Colors.white54, fontWeight: FontWeight.bold, fontSize: 11))),
+                    SizedBox(width: 30, child: Text('W', textAlign: TextAlign.center, style: TextStyle(color: Colors.white54, fontWeight: FontWeight.bold, fontSize: 11))),
+                    SizedBox(width: 30, child: Text('L', textAlign: TextAlign.center, style: TextStyle(color: Colors.white54, fontWeight: FontWeight.bold, fontSize: 11))),
+                    SizedBox(width: 60, child: Text('PCT', textAlign: TextAlign.right, style: TextStyle(color: Colors.white54, fontWeight: FontWeight.bold, fontSize: 11))),
+                  ],
+                ),
+              );
+            }
+
+            final data = docs[index - 1].data() as Map<String, dynamic>;
+            final name = data['teamName']?.toString().toUpperCase() ?? 'UNKNOWN';
+            final wins = data['wins'] ?? 0;
+            final losses = data['losses'] ?? 0;
+            final pct = (wins + losses) > 0 ? (wins / (wins + losses)).toStringAsFixed(3) : '.000';
+
+            return Container(
+              padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 12),
+              decoration: BoxDecoration(border: Border(bottom: BorderSide(color: Colors.white.withValues(alpha: 0.02)))),
+              child: Row(
+                children: [
+                  SizedBox(width: 40, child: Text('$index', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14))),
+                  Expanded(child: Text(name, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 14))),
+                  SizedBox(width: 30, child: Text('$wins', textAlign: TextAlign.center, style: const TextStyle(color: Colors.white, fontSize: 14))),
+                  SizedBox(width: 30, child: Text('$losses', textAlign: TextAlign.center, style: const TextStyle(color: Colors.white70, fontSize: 14))),
+                  SizedBox(width: 60, child: Text(pct, textAlign: TextAlign.right, style: const TextStyle(color: AppColors.highlightGreen, fontSize: 12, fontFamily: 'monospace', fontWeight: FontWeight.bold))),
                 ],
-                rows: docs.asMap().entries.map((entry) {
-                  final index = entry.key;
-                  final data = entry.value.data() as Map<String, dynamic>;
-                  final name = data['teamName'] ?? 'Unknown';
-                  final wins = data['wins'] ?? 0;
-                  final losses = data['losses'] ?? 0;
-                  final total = wins + losses;
-                  final pct = total > 0 ? (wins / total).toStringAsFixed(3) : '.000';
-
-                  return DataRow(cells: [
-                    DataCell(Text('${index + 1}', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold))),
-                    DataCell(Text(name, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w500))),
-                    DataCell(Text('$wins', style: const TextStyle(color: Colors.white))),
-                    DataCell(Text('$losses', style: const TextStyle(color: Colors.white))),
-                    DataCell(Text(pct, style: const TextStyle(color: Colors.white70, fontSize: 12))),
-                  ]);
-                }).toList(),
               ),
-            ),
-          ),
+            );
+          },
         );
       },
     );
   }
 }
 
+/// ---------------------------------------------------------------------------
+/// PROFILES VIEW: User Profile & Personal Stats
+/// ---------------------------------------------------------------------------
 class ProfilesView extends StatefulWidget {
   const ProfilesView({super.key});
 
@@ -697,26 +741,8 @@ class _ProfilesViewState extends State<ProfilesView> {
   final ImagePicker _picker = ImagePicker();
 
   Future<void> _pickImage() async {
-    try {
-      final XFile? pickedFile = await _picker.pickImage(
-        source: ImageSource.gallery,
-        maxWidth: 512,
-        maxHeight: 512,
-        imageQuality: 75,
-      );
-      if (pickedFile != null && mounted) {
-        setState(() {
-          _image = File(pickedFile.path);
-        });
-      }
-    } catch (e) {
-      debugPrint('[PROFILE] Error picking image: $e');
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Failed to pick image. Please ensure permissions are granted.')),
-        );
-      }
-    }
+    final XFile? pickedFile = await _picker.pickImage(source: ImageSource.gallery, maxWidth: 512, maxHeight: 512);
+    if (pickedFile != null) setState(() => _image = File(pickedFile.path));
   }
 
   void _editName() {
@@ -726,28 +752,10 @@ class _ProfilesViewState extends State<ProfilesView> {
       builder: (context) => AlertDialog(
         backgroundColor: AppColors.surface,
         title: const Text('Edit Name', style: TextStyle(color: Colors.white)),
-        content: TextField(
-          controller: controller,
-          style: const TextStyle(color: Colors.white),
-          decoration: const InputDecoration(
-            enabledBorder: UnderlineInputBorder(borderSide: BorderSide(color: AppColors.highlightGreen)),
-            focusedBorder: UnderlineInputBorder(borderSide: BorderSide(color: AppColors.highlightGreen)),
-          ),
-        ),
+        content: TextField(controller: controller, style: const TextStyle(color: Colors.white)),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('CANCEL', style: TextStyle(color: Colors.white54)),
-          ),
-          TextButton(
-            onPressed: () {
-              setState(() {
-                _name = controller.text;
-              });
-              Navigator.pop(context);
-            },
-            child: const Text('SAVE', style: TextStyle(color: AppColors.highlightGreen)),
-          ),
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('CANCEL', style: TextStyle(color: Colors.white54))),
+          TextButton(onPressed: () { setState(() => _name = controller.text); Navigator.pop(context); }, child: const Text('SAVE', style: TextStyle(color: AppColors.highlightGreen))),
         ],
       ),
     );
@@ -756,12 +764,7 @@ class _ProfilesViewState extends State<ProfilesView> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('MY PROFILE', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, letterSpacing: 2, fontSize: 16)),
-        actions: [
-          IconButton(icon: const Icon(Icons.settings, color: Colors.white54), onPressed: () {}),
-        ],
-      ),
+      appBar: AppBar(title: const Text('MY PROFILE', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, letterSpacing: 2, fontSize: 16))),
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(20),
         child: Column(
@@ -787,124 +790,53 @@ class _ProfilesViewState extends State<ProfilesView> {
               onTap: _pickImage,
               child: Container(
                 padding: const EdgeInsets.all(4),
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  border: Border.all(color: AppColors.highlightGreen, width: 2),
-                ),
-                child: CircleAvatar(
-                  radius: 60,
-                  backgroundColor: AppColors.surface,
-                  backgroundImage: _image != null ? FileImage(_image!) : null,
-                  child: _image == null ? const Icon(Icons.person, size: 60, color: Colors.white24) : null,
-                ),
+                decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: AppColors.highlightGreen, width: 2)),
+                child: CircleAvatar(radius: 60, backgroundColor: AppColors.surface, backgroundImage: _image != null ? FileImage(_image!) : null, child: _image == null ? const Icon(Icons.person, size: 60, color: Colors.white24) : null),
               ),
             ),
-            GestureDetector(
-              onTap: _pickImage,
-              child: Container(
-                padding: const EdgeInsets.all(8),
-                decoration: const BoxDecoration(color: AppColors.highlightGreen, shape: BoxShape.circle),
-                child: const Icon(Icons.camera_alt, size: 16, color: Colors.black),
-              ),
-            ),
+            Container(padding: const EdgeInsets.all(8), decoration: const BoxDecoration(color: AppColors.highlightGreen, shape: BoxShape.circle), child: const Icon(Icons.camera_alt, size: 16, color: Colors.black)),
           ],
         ),
         const SizedBox(height: 24),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Text(
-              _name.toUpperCase(),
-              style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.bold, letterSpacing: 1.5),
-            ),
-            const SizedBox(width: 8),
-            IconButton(
-              icon: const Icon(Icons.edit, size: 18, color: Colors.white54),
-              onPressed: _editName,
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-          decoration: BoxDecoration(
-            color: AppColors.accentBlue.withValues(alpha: 0.2),
-            borderRadius: BorderRadius.circular(20),
-          ),
-          child: const Text(
-            'MVP CONTRIBUTOR',
-            style: TextStyle(color: AppColors.accentBlue, fontSize: 10, fontWeight: FontWeight.bold),
-          ),
-        ),
+        Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+          Text(_name.toUpperCase(), style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.bold, letterSpacing: 1.5)),
+          const SizedBox(width: 8),
+          IconButton(icon: const Icon(Icons.edit, size: 18, color: Colors.white54), onPressed: _editName),
+        ]),
       ],
     );
   }
 
   Widget _buildGeometricStats() {
-    final stats = [
-      {'label': 'POSTS', 'value': '124'},
-      {'label': 'FOLLOWS', 'value': '18'},
-      {'label': 'LEVEL', 'value': '42'},
-    ];
-
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceAround,
-      children: stats.map((stat) => Column(
-        children: [
-          Text(
-            stat['value']!,
-            style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            stat['label']!,
-            style: const TextStyle(color: Colors.white24, fontSize: 10, fontWeight: FontWeight.bold, letterSpacing: 1),
-          ),
-        ],
-      )).toList(),
-    );
+    return Row(mainAxisAlignment: MainAxisAlignment.spaceAround, children: [
+      Column(children: const [Text('124', style: TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold)), Text('POSTS', style: TextStyle(color: Colors.white24, fontSize: 10))]),
+      Column(children: const [Text('18', style: TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold)), Text('FOLLOWS', style: TextStyle(color: Colors.white24, fontSize: 10))]),
+      Column(children: const [Text('42', style: TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.bold)), Text('LEVEL', style: TextStyle(color: Colors.white24, fontSize: 10))]),
+    ]);
   }
 
   Widget _buildGeometricOptions() {
-    final options = [
-      {'icon': Icons.favorite_border, 'title': 'Favorite Teams'},
-      {'icon': Icons.history, 'title': 'Activity History'},
-      {'icon': Icons.notifications_active_outlined, 'title': 'Push Notifications'},
-    ];
-
-    return Column(
-      children: options.map((opt) => Padding(
-        padding: const EdgeInsets.only(bottom: 12),
-        child: Material(
-          color: AppColors.surface.withValues(alpha: 0.3),
-          borderRadius: BorderRadius.circular(12),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: () {
-              debugPrint('[PROFILE] Tapped: ${opt['title']}');
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text('Opening ${opt['title']}...'), duration: const Duration(milliseconds: 800)),
-              );
-            },
-            child: Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                border: Border.all(color: Colors.white.withValues(alpha: 0.05)),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Row(
-                children: [
-                  Icon(opt['icon'] as IconData, color: AppColors.highlightGreen, size: 20),
-                  const SizedBox(width: 16),
-                  Text(opt['title'] as String, style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w500)),
-                  const Spacer(),
-                  const Icon(Icons.chevron_right, color: Colors.white24, size: 20),
-                ],
-              ),
-            ),
-          ),
-        ),
-      )).toList(),
-    );
+    final opts = ['Favorite Teams', 'Activity History', 'Settings'];
+    return Column(children: opts.map((o) => Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(color: AppColors.surface.withValues(alpha: 0.3), borderRadius: BorderRadius.circular(12)),
+      child: Row(children: [Text(o, style: const TextStyle(color: Colors.white)), const Spacer(), const Icon(Icons.chevron_right, color: Colors.white24)]),
+    )).toList());
   }
+}
+
+/// ---------------------------------------------------------------------------
+/// GEOMETRIC DECORATION PAINTER
+/// ---------------------------------------------------------------------------
+class _GeometricPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()..color = Colors.white.withValues(alpha: 0.03)..style = PaintingStyle.fill;
+    canvas.drawPath(Path()..moveTo(0, 0)..lineTo(size.width * 0.3, 0)..lineTo(0, size.height * 0.6)..close(), paint);
+    canvas.drawPath(Path()..moveTo(size.width, size.height)..lineTo(size.width * 0.7, size.height)..lineTo(size.width, size.height * 0.4)..close(), paint);
+    canvas.drawPath(Path()..moveTo(size.width, 0)..lineTo(size.width * 0.8, 0)..lineTo(size.width, size.height * 0.2)..close(), paint);
+  }
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }

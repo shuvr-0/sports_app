@@ -130,7 +130,7 @@ class _AdminDashboardViewState extends State<AdminDashboardView> {
         'awayScore': int.tryParse(_awayScoreController.text) ?? 0,
         'clock': _gameClockController.text,
         'lastUpdated': FieldValue.serverTimestamp(),
-      });
+      }, SetOptions(merge: true));
 
       // Also trigger a notification in Firestore for fans to see
       final notifRef = _firestore.collection('notifications').doc();
